@@ -256,30 +256,44 @@
     <div class="payment-card">
         <div class="card-header">تسديد راتب الموظف</div>
         <div class="card-body">
-            <div class="info-box">
+           <div class="info-box">
                 <div class="info-name">{{ employee.full_name }}</div>
+                
                 <div class="info-row">
-                    <span class="label">الراتب الشهري</span>
+                    <span class="label">إجمالي المستحقات المتراكمة ({{ ledger.months_count }} أشهر)</span>
+                    <span class="value success">{{ ledger.total_net_entitlements|floatformat:0 }} د.ل</span>
+                </div>
+                <div class="info-row">
+                    <span class="label">إجمالي المدفوع</span>
+                    <span class="value">{{ ledger.total_paid_all|floatformat:0 }} د.ل</span>
+                </div>
+                
+                <div class="info-row">
+                    <span class="label">رصيد السلفة المرحّل</span>
+                    <span class="value danger">{{ ledger.advance_balance|floatformat:0 }} د.ل</span>
+                </div>
+                {% if ledger.current_month_row %}
+                <div class="info-row">
+                    <span class="label">الراتب الشهري الحالي</span>
                     <span class="value primary">{{ employee.monthly_salary|floatformat:0 }} د.ل</span>
                 </div>
                 <div class="info-row">
-                    <span class="label">اجمالي الخصومات</span>
-                    <span class="value danger">{{ employee.total_absence_deductions|floatformat:0 }} د.ل</span>
+                    <span class="label">خصومات الشهر الحالي ({{ ledger.current_month_row.month_label }})</span>
+                    <span class="value danger">{{ ledger.current_month_row.deductions|floatformat:0 }} د.ل</span>
                 </div>
                 <div class="info-row">
-                  <span class="label">إجمالي المكافآت</span>
-    <span class="value success">
-        {{ employee.total_monthly_bonuses|floatformat:0 }} د.ل
-    </span>
-</div>
-                <div class="info-row">
-                    <span class="label">صافي المستحق</span>
-                    <span class="value success">{{ employee.net_monthly_salary|floatformat:0 }} د.ل</span>
+                    <span class="label">مكافآت الشهر الحالي ({{ ledger.current_month_row.month_label }})</span>
+                    <span class="value success">{{ ledger.current_month_row.bonuses|floatformat:0 }} د.ل</span>
                 </div>
                 <div class="info-row">
-                    <span class="label">المتبقي</span>
-                    <span class="value warning">{{ employee.monthly_remaining|floatformat:0 }} د.ل</span>
+                    <span class="label">سلفة مخصومة من الشهر الحالي</span>
+                    <span class="value danger">{{ ledger.current_month_row.advance_deducted|floatformat:0 }} د.ل</span>
                 </div>
+                 <div class="info-row">
+                    <span class="label">المتبقي من الرواتب</span>
+                    <span class="value warning">{{ ledger.total_remaining_due|floatformat:0 }} د.ل</span>
+                </div>
+                {% endif %}
             </div>
 
             <form method="post">

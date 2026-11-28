@@ -218,13 +218,18 @@ tbody td {
         <h5>سجل الغيابات</h5>
         <a href="{% url 'absence_create' %}" class="btn-primary-custom">تسجيل غياب</a>
     </div>
-
+<div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap;">
+    <a href="?type=all" class="btn-secondary-custom" style="{% if selected_type == 'all' %}border-color:#D4AF37;color:#1e293b;font-weight:700;{% endif %}">الكل</a>
+    <a href="?type=absence" class="btn-secondary-custom" style="{% if selected_type == 'absence' %}border-color:#dc2626;color:#dc2626;font-weight:700;{% endif %}">الغياب فقط</a>
+    <a href="?type=advance" class="btn-secondary-custom" style="{% if selected_type == 'advance' %}border-color:#16a34a;color:#16a34a;font-weight:700;{% endif %}">السلف فقط</a>
+</div>
     <div class="table-responsive">
         <table>
             <thead>
                 <tr>
                     <th>الموظف</th>
                     <th>تاريخ الغياب</th>
+                    <th>النوع</th>
                     <th>قيمة الخصم</th>
                     <th>السبب</th>
                     <th></th>
@@ -235,6 +240,13 @@ tbody td {
                 <tr>
                     <td>{{ absence.employee.full_name }}</td>
                     <td dir="ltr">{{ absence.absence_date|date:"Y-m-d" }}</td>
+                    <td>
+    {% if absence.record_type == 'advance' %}
+        <span style="background:#f0fdf4;color:#16a34a;padding:3px 8px;border-radius:6px;font-weight:700;font-size:12px;">سلفة</span>
+    {% else %}
+        <span style="background:#fef2f2;color:#dc2626;padding:3px 8px;border-radius:6px;font-weight:700;font-size:12px;">غياب</span>
+    {% endif %}
+</td>
                     <td>{{ absence.deduction_amount|floatformat:0 }} د.ل</td>
                     <td>{{ absence.reason|default:"--" }}</td>
                     <td>
@@ -260,6 +272,14 @@ tbody td {
             <div class="card-row">
                 <span class="card-label">تاريخ الغياب</span>
                 <span class="card-value" dir="ltr">{{ absence.absence_date|date:"Y-m-d" }}</span>
+            </div>
+             <div class="card-row">
+                <span class="card-label">النوع</span>
+{% if absence.record_type == 'advance' %}
+        <span style="background:#f0fdf4;color:#16a34a;padding:3px 8px;border-radius:6px;font-weight:700;font-size:12px;">سلفة</span>
+    {% else %}
+        <span style="background:#fef2f2;color:#dc2626;padding:3px 8px;border-radius:6px;font-weight:700;font-size:12px;">غياب</span>
+    {% endif %}
             </div>
             <div class="card-row">
                 <span class="card-label">قيمة الخصم</span>

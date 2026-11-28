@@ -153,7 +153,6 @@
         <p style="font-size: 12px; color: #9ca3af;">وقت الطباعة: {% now "Y-m-d H:i:s" %}</p>
     </div>
 
-    <!-- ✅ الإجماليات العامة -->
     <div class="stats-grid">
         <div class="stat-card">
             <div class="stat-number">{{ total_invoices }}</div>
@@ -181,8 +180,30 @@
         </div>
     </div>
 
+    <h3 style="margin:20px 0 10px; font-size: 15px; color: #1e293b;">
+           اجمالي المدفوعات حسب طرق الدفع
+    </h3>
+
+    <table>
+        <thead>
+            <tr>
+                <th>طريقة الدفع</th>
+                <th>المبلغ</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in overall_payment_methods %}
+            <tr>
+                <td>{{ item.name|default:"غير محدد" }}</td>
+                <td class="amount amount-revenue">{{ item.total|floatformat:2|intcomma }} د.ل</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="2">لا توجد مدفوعات</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
     {% if is_admin %}
-        <!-- ✅ تقرير لكل موظف -->
         {% for row in employees_report %}
         <div class="employee-section">
             <div class="employee-title">
@@ -190,7 +211,6 @@
                 <small>({{ row.employee.username }})</small>
             </div>
 
-            <!-- بطاقات الموظف -->
             <div class="stats-grid">
                 <div class="stat-card">
                     <div class="stat-number">{{ row.total_invoices }}</div>
@@ -217,6 +237,29 @@
                     <div class="stat-label">عدد المنتجات</div>
                 </div>
             </div>
+
+            <h4 style="margin:15px 0 8px; font-size: 14px; color: #1e293b;">
+                توزيع  المدفوعات   
+            </h4>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>طريقة الدفع</th>
+                        <th>المبلغ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in row.payment_methods_totals %}
+                    <tr>
+                        <td>{{ item.name|default:"غير محدد" }}</td>
+                        <td class="amount amount-revenue">{{ item.total|floatformat:2|intcomma }} د.ل</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="2">لا توجد مدفوعات</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
 
             <!-- فواتير الموظف -->
             {% if row.invoices %}
@@ -296,7 +339,6 @@
         {% endfor %}
 
     {% else %}
-        <!-- ✅ موظف عادي: يعرض بياناته فقط (نفس الهيكل السابق) -->
         {% with row=employees_report.0 %}
         <h3 style="margin-bottom: 10px;">فواتير اليوم</h3>
         {% if row.invoices %}
@@ -339,6 +381,29 @@
             <div class="stat-number">{{ row.total_payments|floatformat:2|intcomma }} د.ل</div>
             <div class="stat-label">إجمالي التسديدات اليوم</div>
         </div>
+
+        <h4 style="margin:15px 0 8px; font-size: 14px; color: #1e293b;">
+           توزيع المدفوعات
+        </h4>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>طريقة الدفع</th>
+                    <th>المبلغ</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in row.payment_methods_totals %}
+                <tr>
+                    <td>{{ item.name|default:"غير محدد" }}</td>
+                    <td class="amount amount-revenue">{{ item.total|floatformat:2|intcomma }} د.ل</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="2">لا توجد مدفوعات</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
 
         {% if row.payments %}
         <table>

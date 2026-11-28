@@ -557,7 +557,45 @@ tbody td {
             </div>
         </div>
     </div>
-
+<div class="employee-card" style="margin-top: 20px;">
+    <div class="card-header">تفصيل الاستحقاقات وتوزيع المدفوعات حسب الأشهر</div>
+    <div class="card-body" style="padding: 0;">
+        <div class="table-responsive">
+            <table>
+                <thead>
+                    <tr>
+                        <th>الشهر</th>
+                        <th>الراتب الأساسي</th>
+                        <th>خصم الغياب</th>
+                        <th>المكافآت</th>
+                        <th>سلفة مخصومة</th>
+                        <th>صافي المستحق</th>
+                        <th>المدفوع الموزع</th>
+                        <th>المتبقي للشهر</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in monthly_rows %}
+                    <tr>
+                        <td>{{ row.month_label }}</td>
+                        <td>{{ row.base_salary|floatformat:0 }} د.ل</td>
+                        <td>{{ row.deductions|floatformat:0 }} د.ل</td>
+                        <td>{{ row.bonuses|floatformat:0 }} د.ل</td>
+                        <td>{{ row.advance_deducted|floatformat:0 }} د.ل</td>
+                        <td>{{ row.net_due|floatformat:0 }} د.ل</td>
+                        <td>{{ row.paid_allocated|floatformat:0 }} د.ل</td>
+                        <td><strong>{{ row.remaining|floatformat:0 }} د.ل</strong></td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="8" class="text-center py-4 text-muted">لا توجد أشهر مستحقة بعد</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
     <div class="summary-card">
         <div class="card-header">خلاصة المرتب</div>
         <div class="card-body">
@@ -589,6 +627,10 @@ tbody td {
                 <div class="item bg-warning-light">
                     <div class="label">المتبقي</div>
                     <div class="value warning">{{ remaining|floatformat:0 }} د.ل</div>
+                </div>
+                <div class="item">
+                    <div class="label">رصيد السلفة </div>
+                    <div class="value danger">{{ advance_balance|floatformat:0 }} د.ل</div>
                 </div>
             </div>
 

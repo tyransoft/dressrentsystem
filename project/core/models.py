@@ -16,6 +16,9 @@ from django.core.files import File
 from django.db import models
 from .models import *
 from django.utils import timezone
+from datetime import date, datetime
+from django.core.cache import cache
+
 
 def default_date():
     return timezone.now().date()
@@ -816,101 +819,375 @@ class Expense(models.Model):
         return f"{self.title} - {self.amount}"
 
 
+
+
+def _month_start(d):
+    return date(d.year, d.month, 1)
+
+
+def _add_months(year, month, delta):
+    total = (year * 12 + (month - 1)) + delta
+    new_year = total // 12
+    new_month = (total % 12) + 1
+    return new_year, new_month
+
+
+def _iter_months(start_d, end_d):
+    curr_y, curr_m = start_d.year, start_d.month
+    end_y, end_m = end_d.year, end_d.month
+    while (curr_y, curr_m) <= (end_y, end_m):
+        yield curr_y, curr_m
+        curr_y, curr_m = _add_months(curr_y, curr_m, 1)
+
+
+
+def _month_start(d):
+    return date(d.year, d.month, 1)
+
+
+def _add_months(year, month, delta):
+    total = (year * 12 + (month - 1)) + delta
+    new_year = total // 12
+    new_month = (total % 12) + 1
+    return new_year, new_month
+
+
+def _iter_months(start_d, end_d):
+    curr_y, curr_m = start_d.year, start_d.month
+    end_y, end_m = end_d.year, end_d.month
+    while (curr_y, curr_m) <= (end_y, end_m):
+        yield curr_y, curr_m
+        curr_y, curr_m = _add_months(curr_y, curr_m, 1)
+
 class Employee(models.Model):
     PAYMENT_TYPE_CHOICES = [
         ('monthly', 'شهري'),
     ]
-    
+
     STATUS_CHOICES = [
         ('active', 'نشط'),
         ('inactive', 'غير نشط'),
         ('on_leave', 'في إجازة'),
     ]
-    
+
     full_name = models.CharField(max_length=200, verbose_name='الاسم الكامل')
     position = models.CharField(max_length=200, verbose_name='الوظيفة')
     phone = models.CharField(max_length=30, blank=True, null=True, verbose_name='الهاتف')
-    
+
     payment_type = models.CharField(max_length=20, choices=PAYMENT_TYPE_CHOICES, verbose_name='نظام الدفع')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', verbose_name='الحالة')
-    
+
     monthly_salary = models.DecimalField(max_digits=15, decimal_places=0, default=0, verbose_name='الراتب الشهري')
     expected_work_days = models.IntegerField(default=26, verbose_name='أيام العمل المتوقعة شهرياً')
-    
-    
+
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         verbose_name = 'موظف'
         verbose_name_plural = 'الموظفون'
         ordering = ['full_name']
-    
+
     def __str__(self):
         return f"{self.full_name} - {self.position}"
-    
+
+    def _salary_history_key(self):
+        return f"emp_salary_hist_{self.pk}"
+
+    def _get_salary_history(self):
+        if not self.pk:
+            return []
+        return cache.get(self._salary_history_key(), [])
+
+    def _set_salary_history(self, history):
+        if not self.pk:
+            return
+        cache.set(self._salary_history_key(), history, timeout=None)
+
+    def _record_salary_snapshot(self, salary_val, effective_date=None):
+        if not self.pk:
+            return
+        eff_date = effective_date or timezone.localdate()
+        if isinstance(eff_date, str):
+            eff_date = datetime.strptime(eff_date, '%Y-%m-%d').date()
+
+        salary_dec = Decimal(str(salary_val or 0))
+        history = self._get_salary_history()
+
+        ym_key = f"{eff_date.year:04d}-{eff_date.month:02d}"
+        updated = False
+        for item in history:
+            if item.get('ym') == ym_key:
+                item['salary'] = str(salary_dec)
+                updated = True
+                break
+
+        if not updated:
+            history.append({'ym': ym_key, 'salary': str(salary_dec)})
+            history.sort(key=lambda x: x['ym'])
+
+        self._set_salary_history(history)
+
+    def save(self, *args, **kwargs):
+        old_salary = None
+        if self.pk:
+            old_salary = (
+                Employee.objects
+                .filter(pk=self.pk)
+                .values_list('monthly_salary', flat=True)
+                .first()
+            )
+
+        super().save(*args, **kwargs)
+
+        new_salary = Decimal(str(self.monthly_salary or 0))
+        history = self._get_salary_history()
+
+        if not history:
+            self._record_salary_snapshot(new_salary,effective_date='2026-10-01')
+        elif old_salary is not None and Decimal(str(old_salary)) != new_salary:
+            self._record_salary_snapshot(new_salary)
+
+    def _salary_for_month(self, year, month):
+        current_salary = Decimal(str(self.monthly_salary or 0))
+        history = self._get_salary_history()
+        if not history:
+            return current_salary
+
+        target_ym = f"{year:04d}-{month:02d}"
+        matched = None
+        for item in history:
+            if item['ym'] <= target_ym:
+                matched = Decimal(item['salary'])
+            else:
+                break
+
+        return matched if matched is not None else current_salary
+
     def get_payment_type_display_ar(self):
         return dict(self.PAYMENT_TYPE_CHOICES).get(self.payment_type, self.payment_type)
-    
+
+    def _get_start_date(self):
+        base_date = timezone.localdate(self.created_at) if self.created_at else timezone.localdate()
+        earliest_candidates = [base_date]
+
+        first_abs = self.absences.order_by('absence_date').values_list('absence_date', flat=True).first()
+        if first_abs:
+            earliest_candidates.append(first_abs)
+
+        first_bonus = self.bonuses.order_by('bonus_date').values_list('bonus_date', flat=True).first()
+        if first_bonus:
+            earliest_candidates.append(first_bonus)
+
+        first_pay = self.monthly_payments.order_by('payment_date').values_list('payment_date', flat=True).first()
+        if first_pay:
+            earliest_candidates.append(first_pay)
+
+        return min(earliest_candidates)
+
+    def build_monthly_ledger(self, as_of_date=None):
+        if as_of_date is None:
+            as_of_date = timezone.localdate()
+        elif isinstance(as_of_date, str):
+            as_of_date = datetime.strptime(as_of_date, '%Y-%m-%d').date()
+
+        start_date = self._get_start_date()
+        if _month_start(start_date) > _month_start(as_of_date):
+            start_date = as_of_date
+
+        absences_qs = self.absences.filter(
+            record_type='absence',
+            absence_date__lte=as_of_date
+        )
+        direct_advances_qs = self.absences.filter(
+            record_type='advance',
+            absence_date__lte=as_of_date
+        ).exclude(reason__contains='[ADV_PAY_')
+
+        bonuses_qs = self.bonuses.filter(
+            bonus_date__lte=as_of_date
+        )
+        payments_qs = self.monthly_payments.filter(
+            payment_date__lte=as_of_date
+        ).order_by('payment_date', 'id')
+
+        deductions_by_ym = {}
+        for rec in absences_qs:
+            key = (rec.absence_date.year, rec.absence_date.month)
+            deductions_by_ym[key] = deductions_by_ym.get(key, Decimal('0')) + Decimal(rec.deduction_amount or 0)
+
+        bonuses_by_ym = {}
+        for bonus in bonuses_qs:
+            key = (bonus.bonus_date.year, bonus.bonus_date.month)
+            bonuses_by_ym[key] = bonuses_by_ym.get(key, Decimal('0')) + Decimal(bonus.amount or 0)
+
+        advances_by_ym = {}
+        for adv in direct_advances_qs:
+            key = (adv.absence_date.year, adv.absence_date.month)
+            advances_by_ym[key] = advances_by_ym.get(key, Decimal('0')) + Decimal(adv.deduction_amount or 0)
+
+        payments_by_ym = {}
+        total_paid_all = Decimal('0')
+        for pay in payments_qs:
+            amt = Decimal(pay.amount or 0)
+            total_paid_all += amt
+            key = (pay.payment_date.year, pay.payment_date.month)
+            payments_by_ym[key] = payments_by_ym.get(key, Decimal('0')) + amt
+
+        months = list(_iter_months(start_date, as_of_date))
+        rows = []
+        advance_pool = Decimal('0')
+        pending_next_month_advance = Decimal('0')
+
+        for y, m in months:
+            base_salary = self._salary_for_month(y, m)
+            deductions = deductions_by_ym.get((y, m), Decimal('0'))
+            bonuses = bonuses_by_ym.get((y, m), Decimal('0'))
+
+            advance_pool += pending_next_month_advance
+            pending_next_month_advance = advances_by_ym.get((y, m), Decimal('0'))
+
+            gross_net = base_salary - deductions + bonuses
+            if gross_net < Decimal('0'):
+                gross_net = Decimal('0')
+
+            direct_adv_deducted = min(advance_pool, gross_net)
+            advance_pool -= direct_adv_deducted
+            net_after_direct_adv = gross_net - direct_adv_deducted
+
+            rows.append({
+                'year': y,
+                'month': m,
+                'month_label': f"{y}-{m:02d}",
+                'base_salary': base_salary,
+                'deductions': deductions,
+                'bonuses': bonuses,
+                'advance_deducted': direct_adv_deducted,
+                'net_due': net_after_direct_adv,
+                'paid_allocated': Decimal('0'),
+                'remaining': net_after_direct_adv,
+                'payments_in_month': payments_by_ym.get((y, m), Decimal('0')),
+            })
+
+        advance_pool += pending_next_month_advance
+
+        overpayment_pool = Decimal('0')
+        for row in rows:
+            if overpayment_pool > Decimal('0') and row['remaining'] > Decimal('0'):
+                used_from_overpayment = min(overpayment_pool, row['remaining'])
+                row['advance_deducted'] += used_from_overpayment
+                row['net_due'] -= used_from_overpayment
+                row['remaining'] -= used_from_overpayment
+                overpayment_pool -= used_from_overpayment
+
+            available_cash = payments_by_ym.get((row['year'], row['month']), Decimal('0'))
+
+            if available_cash > Decimal('0'):
+                for prev_row in rows:
+                    if prev_row['remaining'] <= Decimal('0') or available_cash <= Decimal('0'):
+                        continue
+                    if (prev_row['year'], prev_row['month']) > (row['year'], row['month']):
+                        break
+                    alloc = min(prev_row['remaining'], available_cash)
+                    prev_row['paid_allocated'] += alloc
+                    prev_row['remaining'] -= alloc
+                    available_cash -= alloc
+
+                if available_cash > Decimal('0'):
+                    overpayment_pool += available_cash
+
+        advance_pool += overpayment_pool
+
+        total_base_salaries = sum((r['base_salary'] for r in rows), Decimal('0'))
+        total_deductions_all = sum((r['deductions'] for r in rows), Decimal('0'))
+        total_bonuses_all = sum((r['bonuses'] for r in rows), Decimal('0'))
+        total_net_entitlements = sum((r['net_due'] for r in rows), Decimal('0'))
+        total_remaining_due = sum((r['remaining'] for r in rows), Decimal('0'))
+
+        curr_y, curr_m = as_of_date.year, as_of_date.month
+        curr_row = next((r for r in rows if r['year'] == curr_y and r['month'] == curr_m), None)
+
+        return {
+            'rows': rows,
+            'current_month_row': curr_row,
+            'months_count': len(rows),
+            'total_base_salaries': total_base_salaries,
+            'total_deductions_all': total_deductions_all,
+            'total_bonuses_all': total_bonuses_all,
+            'total_net_entitlements': total_net_entitlements,
+            'total_paid_all': total_paid_all,
+            'total_remaining_due': max(total_remaining_due, Decimal('0')),
+            'advance_balance': max(advance_pool, Decimal('0')),
+        }
+
     @property
     def total_absence_deductions(self):
-     today = timezone.localdate()
-
-     return AbsenceRecord.objects.filter(
-        employee=self,
-        absence_date__year=today.year,
-        absence_date__month=today.month
-     ).aggregate(
-        total=models.Sum('deduction_amount')
-     )['total'] or 0
-
+        today = timezone.localdate()
+        return self.absences.filter(
+            record_type='absence',
+            absence_date__year=today.year,
+            absence_date__month=today.month
+        ).aggregate(total=models.Sum('deduction_amount'))['total'] or Decimal('0')
 
     @property
     def total_monthly_paid(self):
-        return MonthlySalaryPayment.objects.filter(employee=self).aggregate(total=models.Sum('amount'))['total'] or 0
-    
-
+        return self.monthly_payments.aggregate(total=models.Sum('amount'))['total'] or Decimal('0')
 
     @property
     def total_monthly_bonuses(self):
-     today = timezone.localdate()
-
-     return self.bonuses.filter(
-        bonus_date__year=today.year,
-        bonus_date__month=today.month
-     ).aggregate(
-        total=models.Sum('amount')
-     )['total'] or 0
-
+        today = timezone.localdate()
+        return self.bonuses.filter(
+            bonus_date__year=today.year,
+            bonus_date__month=today.month
+        ).aggregate(total=models.Sum('amount'))['total'] or Decimal('0')
 
     @property
     def net_monthly_salary(self):
-      return (
-        self.monthly_salary
-        - self.total_absence_deductions
-        + self.total_monthly_bonuses
-      )
+        net = (
+            Decimal(self.monthly_salary or 0)
+            - Decimal(self.total_absence_deductions or 0)
+            + Decimal(self.total_monthly_bonuses or 0)
+        )
+        return max(net, Decimal('0'))
 
+    @property
+    def total_cumulative_entitlements(self):
+        return self.build_monthly_ledger()['total_net_entitlements']
+
+    @property
+    def advance_balance(self):
+        return self.build_monthly_ledger()['advance_balance']
 
     @property
     def monthly_remaining(self):
-     return self.net_monthly_salary - self.total_monthly_paid
-
+        return self.build_monthly_ledger()['total_remaining_due']
 
 class AbsenceRecord(models.Model):
+    RECORD_TYPE_CHOICES = [
+        ('absence', 'غياب'),
+        ('advance', 'سلفة'),
+    ]
+
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='absences', verbose_name='الموظف')
-    absence_date = models.DateField(verbose_name='تاريخ الغياب')
-    deduction_amount = models.DecimalField(max_digits=15, decimal_places=0, verbose_name='قيمة الخصم')
-    reason = models.CharField(max_length=200, blank=True, null=True, verbose_name='سبب الغياب')
+    record_type = models.CharField(
+        max_length=20,
+        choices=RECORD_TYPE_CHOICES,
+        default='absence',
+        verbose_name='نوع السجل'
+    )
+    absence_date = models.DateField(verbose_name='التاريخ')
+    deduction_amount = models.DecimalField(max_digits=15, decimal_places=0, verbose_name='قيمة الخصم / السلفة')
+    reason = models.CharField(max_length=200, blank=True, null=True, verbose_name='السبب / البيان')
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
-        verbose_name = 'تسجيل غياب'
-        verbose_name_plural = 'سجل الغيابات'
+        verbose_name = 'تسجيل غياب أو سلفة'
+        verbose_name_plural = 'سجل الغيابات والسلف'
         ordering = ['-absence_date']
-        unique_together = ['employee', 'absence_date']
-    
+        unique_together = ['employee', 'absence_date', 'record_type']
+
     def __str__(self):
-        return f"{self.employee.full_name} - {self.absence_date} - خصم {self.deduction_amount}"
+        type_label = dict(self.RECORD_TYPE_CHOICES).get(self.record_type, self.record_type)
+        return f"{self.employee.full_name} - {type_label} - {self.absence_date} - {self.deduction_amount}"
 
 
 class MonthlySalaryPayment(models.Model):
@@ -919,7 +1196,7 @@ class MonthlySalaryPayment(models.Model):
         ('bank_transfer', 'تحويل بنكي'),
         ('check', 'شيك'),
     ]
-    
+
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='monthly_payments', verbose_name='الموظف')
     amount = models.DecimalField(max_digits=15, decimal_places=0, verbose_name='المبلغ المدفوع')
     payment_date = models.DateField(verbose_name='تاريخ الدفع')
@@ -928,91 +1205,124 @@ class MonthlySalaryPayment(models.Model):
     notes = models.TextField(blank=True, null=True, verbose_name='ملاحظات')
     created_by = models.ForeignKey(CustomUser, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='تم بواسطة')
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         verbose_name = 'دفعة راتب شهري'
         verbose_name_plural = 'مدفوعات الرواتب الشهرية'
         ordering = ['-payment_date']
-    
+
     def __str__(self):
         return f"{self.employee.full_name} - {self.amount} - {self.receipt_number}"
-    
 
     def save(self, *args, **kwargs):
-      from core.models import ExpenseCategory, Expense
-      from django.utils import timezone
+        from core.models import ExpenseCategory, Expense
 
-      is_new = self.pk is None
+        is_new = self.pk is None
+        paid_amount = Decimal(str(self.amount or 0))
+        self.amount = paid_amount
 
-      if not self.receipt_number:
-        from datetime import datetime, date
+        pay_date = self.payment_date
+        if isinstance(pay_date, str):
+            pay_date = datetime.strptime(pay_date, '%Y-%m-%d').date()
+            self.payment_date = pay_date
 
-        payment_date = self.payment_date
-
-        if isinstance(payment_date, str):
-           payment_date = datetime.strptime(payment_date, '%Y-%m-%d').date()
-
-        date_str = payment_date.strftime('%Y%m%d')
-        
-        last_payment = (
-            MonthlySalaryPayment.objects
-            .filter(receipt_number__startswith=date_str)
-            .order_by('-id')
-            .first()
-        )
-
-        if last_payment and last_payment.receipt_number:
-            try:
-                last_num = int(last_payment.receipt_number[-4:])
-                new_num = last_num + 1
-            except (ValueError, TypeError):
+        if not self.receipt_number:
+            date_str = pay_date.strftime('%Y%m%d')
+            last_payment = (
+                MonthlySalaryPayment.objects
+                .filter(receipt_number__startswith=date_str)
+                .order_by('-id')
+                .first()
+            )
+            if last_payment and last_payment.receipt_number:
+                try:
+                    last_num = int(last_payment.receipt_number[-4:])
+                    new_num = last_num + 1
+                except (ValueError, TypeError):
+                    new_num = 1
+            else:
                 new_num = 1
+            self.receipt_number = f"{date_str}{new_num:04d}"
+
+        other_payments_total = Decimal('0')
+        if not is_new:
+            other_payments_total = (
+                MonthlySalaryPayment.objects
+                .filter(employee=self.employee)
+                .exclude(pk=self.pk)
+                .aggregate(total=models.Sum('amount'))['total'] or Decimal('0')
+            )
         else:
-            new_num = 1
+            other_payments_total = (
+                MonthlySalaryPayment.objects
+                .filter(employee=self.employee)
+                .aggregate(total=models.Sum('amount'))['total'] or Decimal('0')
+            )
 
-        self.receipt_number = f"{date_str}{new_num:04d}"
+        ledger_before = self.employee.build_monthly_ledger(as_of_date=pay_date)
+        net_entitlements_up_to_date = ledger_before['total_net_entitlements']
+        remaining_before_this = max(net_entitlements_up_to_date - other_payments_total, Decimal('0'))
+        overpayment_advance = max(paid_amount - remaining_before_this, Decimal('0'))
 
-      super().save(*args, **kwargs)
+        super().save(*args, **kwargs)
 
-      if is_new:
+        advance_tag = f"[ADV_PAY_{self.pk}]"
+        existing_advance = AbsenceRecord.objects.filter(
+            employee=self.employee,
+            record_type='advance',
+            reason__contains=advance_tag
+        ).first()
+
+        if overpayment_advance > Decimal('0'):
+            same_day_advance = AbsenceRecord.objects.filter(
+                employee=self.employee,
+                absence_date=pay_date,
+                record_type='advance'
+            ).exclude(pk=existing_advance.pk if existing_advance else None).first()
+
+            if existing_advance:
+                existing_advance.absence_date = pay_date
+                existing_advance.deduction_amount = overpayment_advance
+                existing_advance.reason = f"سلفة فائض دفعة إيصال {self.receipt_number} {advance_tag}"
+                existing_advance.save()
+            elif same_day_advance:
+                same_day_advance.deduction_amount = Decimal(same_day_advance.deduction_amount or 0) + overpayment_advance
+                old_reason = same_day_advance.reason or ""
+                if advance_tag not in old_reason:
+                    same_day_advance.reason = f"{old_reason} | سلفة فائض دفعة إيصال {self.receipt_number} {advance_tag}".strip(" |")
+                same_day_advance.save()
+            else:
+                AbsenceRecord.objects.create(
+                    employee=self.employee,
+                    record_type='advance',
+                    absence_date=pay_date,
+                    deduction_amount=overpayment_advance,
+                    reason=f"سلفة فائض دفعة إيصال {self.receipt_number} {advance_tag}"
+                )
+        elif existing_advance:
+            existing_advance.delete()
+
+        receipt_marker = f"إيصال رقم {self.receipt_number}"
+        existing_expense = Expense.objects.filter(description__contains=receipt_marker).first()
         category = ExpenseCategory.objects.first()
 
-        if category:
+        if is_new and not existing_expense and category:
             Expense.objects.create(
                 title=f'صرف راتب شهري - {self.employee.full_name}',
-                amount=self.amount,
-                expense_date=self.payment_date,
+                amount=paid_amount,
+                expense_date=pay_date,
                 category=category,
-                description=(
-                    f'تسديد راتب للموظف {self.employee.full_name}'
-                    f' - إيصال رقم {self.receipt_number}'
-                ),
+                description=f'تسديد راتب للموظف {self.employee.full_name} - {receipt_marker}',
                 created_by=self.created_by
-            ) 
-
+            )
+        elif existing_expense:
+            existing_expense.amount = paid_amount
+            existing_expense.expense_date = pay_date
+            existing_expense.title = f'صرف راتب شهري - {self.employee.full_name}'
+            existing_expense.description = f'تسديد راتب للموظف {self.employee.full_name} - {receipt_marker}'
+            existing_expense.save()
     def get_method_display_ar(self):
         return dict(self.METHOD_CHOICES).get(self.payment_method, self.payment_method)
-
-class ProductOldRevenue(models.Model):
-    product = models.ForeignKey(
-        'Product',
-        on_delete=models.CASCADE,
-        verbose_name='الفستان',
-        related_name='old_revenues'
-    )
-    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='المبلغ')
-    date = models.DateField(verbose_name='التاريخ')
-    notes = models.TextField(blank=True, verbose_name='ملاحظات')
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        verbose_name = 'إيراد قديم للفستان'
-        verbose_name_plural = 'الإيرادات القديمة للفستان'
-        ordering = ['-date']
-
-    def __str__(self):
-        return f"{self.product.name} - {self.amount} - {self.date}"
 
 
 
@@ -1050,3 +1360,28 @@ class EmployeeBonus(models.Model):
 
     def __str__(self):
         return f"{self.employee.full_name} - {self.amount}"            
+
+    
+class ProductOldRevenue(models.Model):
+    product = models.ForeignKey(
+        'Product',
+        on_delete=models.CASCADE,
+        verbose_name='الفستان',
+        related_name='old_revenues'
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name='المبلغ')
+    date = models.DateField(verbose_name='التاريخ')
+    notes = models.TextField(blank=True, verbose_name='ملاحظات')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'إيراد قديم للفستان'
+        verbose_name_plural = 'الإيرادات القديمة للفستان'
+        ordering = ['-date']
+
+    def __str__(self):
+        return f"{self.product.name} - {self.amount} - {self.date}"
+
+
+

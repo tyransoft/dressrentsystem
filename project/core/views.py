@@ -2588,15 +2588,29 @@ def employee_create(request):
 def employee_edit(request, pk):
     employee = get_object_or_404(Employee, pk=pk)
     if request.method == 'POST':
-        employee.full_name = request.POST.get('full_name')
-        employee.position = request.POST.get('position')
-        employee.phone = request.POST.get('phone')
-        employee.status = request.POST.get('status')
+        employee.full_name = (request.POST.get('full_name') or '').strip()
+        employee.position = (request.POST.get('position') or '').strip()
+        employee.phone = (request.POST.get('phone') or '').strip()
+        employee.status = request.POST.get('status') or employee.status
+
+        new_salary_raw = request.POST.get('monthly_salary')
+        if new_salary_raw not in (None, ''):
+            try:
+                new_salary = Decimal(str(new_salary_raw))
+                if new_salary < Decimal('0'):
+                    messages.error(request, 'الراتب الشهري لا يمكن أن يكون سالباً')
+                    return render(request, 'employee_form.html', {'employee': employee, 'title': 'تعديل بيانات موظف'})
+                employee.monthly_salary = new_salary
+            except (InvalidOperation, ValueError):
+                messages.error(request, 'قيمة الراتب الشهري غير صالحة')
+                return render(request, 'employee_form.html', {'employee': employee, 'title': 'تعديل بيانات موظف'})
+
         employee.save()
         messages.success(request, f'تم تعديل بيانات {employee.full_name}')
         return redirect('employee_list')
-    
+
     return render(request, 'employee_form.html', {'employee': employee, 'title': 'تعديل بيانات موظف'})
+
 
 @login_required
 def employee_delete(request, pk):
@@ -2607,32 +2621,7 @@ def employee_delete(request, pk):
         return redirect('employee_list')
     return render(request, 'employee_confirm_delete.html', {'employee': employee})
 
-@login_required
-def absence_create(request):
-    if request.method == 'POST':
-        employee_id = request.POST.get('employee')
-        absence_date = request.POST.get('absence_date')
-        deduction_amount = request.POST.get('deduction_amount')
-        reason = request.POST.get('reason')
-        
-        employee = get_object_or_404(Employee, pk=employee_id)
-        
-        AbsenceRecord.objects.create(
-            employee=employee,
-            absence_date=absence_date,
-            deduction_amount=deduction_amount,
-            reason=reason
-        )
-        messages.success(request, f'تم تسجيل غياب {employee.full_name} بتاريخ {absence_date}')
-        return redirect('absence_list')
-    
-    employees = Employee.objects.filter(payment_type='monthly', status='active')
-    return render(request, 'absence_form.html', {'employees': employees, 'title': 'تسجيل غياب'})
 
-@login_required
-def absence_list(request):
-    absences = AbsenceRecord.objects.all().select_related('employee')
-    return render(request, 'absence_list.html', {'absences': absences})
 
 @login_required
 def absence_delete(request, pk):
@@ -2643,49 +2632,136 @@ def absence_delete(request, pk):
         return redirect('absence_list')
     return render(request, 'absence_confirm_delete.html', {'absence': absence})
 
+from decimal import Decimal, InvalidOperation
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.db import transaction
+from django.db.models import Sum
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+
+
+@login_required
+def absence_create(request):
+    if request.method == 'POST':
+        employee_id = request.POST.get('employee')
+        
+        record_type = 'absence'
+
+        absence_date = request.POST.get('absence_date')
+        raw_amount = request.POST.get('deduction_amount')
+        reason = request.POST.get('reason')
+
+        employee = get_object_or_404(Employee, pk=employee_id)
+
+        try:
+            amount = Decimal(str(raw_amount))
+            if amount <= Decimal('0'):
+                raise InvalidOperation()
+        except (InvalidOperation, TypeError, ValueError):
+            messages.error(request, 'يرجى إدخال مبلغ صحيح أكبر من الصفر')
+            employees = Employee.objects.filter(payment_type='monthly', status='active')
+            return render(request, 'absence_form.html', {'employees': employees, 'title': 'تسجيل غياب أو سلفة'})
+
+        AbsenceRecord.objects.create(
+            employee=employee,
+            record_type=record_type,
+            absence_date=absence_date,
+            deduction_amount=amount,
+            reason=reason
+        )
+        label = 'سلفة' if record_type == 'advance' else 'غياب'
+        messages.success(request, f'تم تسجيل {label} للموظف {employee.full_name} بتاريخ {absence_date}')
+        return redirect('absence_list')
+
+    employees = Employee.objects.filter(payment_type='monthly', status='active')
+    return render(request, 'absence_form.html', {'employees': employees, 'title': 'تسجيل غياب أو سلفة'})
+
+
+@login_required
+def absence_list(request):
+    record_type = request.GET.get('type')
+    absences = AbsenceRecord.objects.all().select_related('employee')
+    if record_type in ('absence', 'advance'):
+        absences = absences.filter(record_type=record_type)
+    return render(request, 'absence_list.html', {
+        'absences': absences,
+        'selected_type': record_type or 'all',
+    })
+
+
 @login_required
 def monthly_salary_payment(request, employee_id):
     employee = get_object_or_404(Employee, pk=employee_id, payment_type='monthly')
-    
+    as_of_param = request.GET.get('as_of')
+    ledger = employee.build_monthly_ledger(as_of_date=as_of_param or None)
     if request.method == 'POST':
-        amount = request.POST.get('amount')
-        payment_date = request.POST.get('payment_date')
+        raw_amount = request.POST.get('amount')
+        payment_date = request.POST.get('payment_date') or timezone.localdate()
         payment_method = request.POST.get('payment_method')
         notes = request.POST.get('notes')
-        
-        payment = MonthlySalaryPayment(
-            employee=employee,
-            amount=amount,
-            payment_date=payment_date,
-            payment_method=payment_method,
-            notes=notes,
-            created_by=request.user
-        )
-        payment.save()
-        messages.success(request, f'تم تسديد {amount}د.ل للموظف {employee.full_name}')
-        return redirect('employee_list')
-    
-    return render(request, 'monthly_payment_form.html', {'employee': employee})
+
+        try:
+            amount = Decimal(str(raw_amount))
+            if amount <= Decimal('0'):
+                raise InvalidOperation()
+        except (InvalidOperation, TypeError, ValueError):
+            messages.error(request, 'يرجى إدخال مبلغ صحيح أكبر من الصفر')
+            return render(request, 'monthly_payment_form.html', {
+                'employee': employee,
+                'ledger': ledger,
+            })
+
+        with transaction.atomic():
+            payment = MonthlySalaryPayment(
+                employee=employee,
+                amount=amount,
+                payment_date=payment_date,
+                payment_method=payment_method,
+                notes=notes,
+                created_by=request.user
+            )
+            payment.save()
+
+        messages.success(request, f'تم تسديد {amount} د.ل للموظف {employee.full_name}')
+        return redirect('monthly_salary_statement', employee_id=employee.pk)
+
+    return render(request, 'monthly_payment_form.html', {
+        'employee': employee,
+        'ledger': ledger,
+    })
+
 
 @login_required
 def monthly_salary_statement(request, employee_id):
     employee = get_object_or_404(Employee, pk=employee_id, payment_type='monthly')
-    absences = AbsenceRecord.objects.filter(employee=employee)
-    payments = MonthlySalaryPayment.objects.filter(employee=employee)
-    
-    total_deductions = absences.aggregate(total=Sum('deduction_amount'))['total'] or 0
-    total_paid = payments.aggregate(total=Sum('amount'))['total'] or 0
-    net_salary = employee.monthly_salary - total_deductions
-    remaining = net_salary - total_paid
-    
+
+    as_of_param = request.GET.get('as_of')
+    ledger = employee.build_monthly_ledger(as_of_date=as_of_param or None)
+    absences = AbsenceRecord.objects.filter(employee=employee, record_type='absence').order_by('-absence_date')
+    advances = AbsenceRecord.objects.filter(employee=employee, record_type='advance').order_by('-absence_date')
+    payments = MonthlySalaryPayment.objects.filter(employee=employee).order_by('-payment_date', '-id')
+
+    total_deductions = ledger['total_deductions_all']
+    total_bonuses = ledger['total_bonuses_all']
+    total_entitlements = ledger['total_net_entitlements']
+    total_paid = ledger['total_paid_all']
+    remaining = ledger['total_remaining_due']
+    advance_balance = ledger['advance_balance']
+
     context = {
         'employee': employee,
+        'ledger': ledger,
+        'monthly_rows': ledger['rows'],
         'absences': absences,
+        'advances': advances,
         'payments': payments,
         'total_deductions': total_deductions,
+        'total_bonuses': total_bonuses,
+        'net_salary': total_entitlements,
         'total_paid': total_paid,
-        'net_salary': net_salary,
         'remaining': remaining,
+        'advance_balance': advance_balance,
     }
     return render(request, 'monthly_statement.html', context)
 
@@ -2895,8 +2971,6 @@ def employees_performance(request):
         'today': today,
     }
     return render(request, 'employees_performance.html', context)
-
-
 @login_required
 def employee_performance_print(request):
     today = timezone.now().date()
@@ -3016,6 +3090,22 @@ def employee_performance_print(request):
             total=Sum('amount')
         )['total'] or Decimal('0')
 
+        # ✅ توزيع مقبوضات الموظف حسب طرق الدفع
+        payment_methods_totals = (
+            emp_payments
+            .values('payment_method__name')
+            .annotate(total=Sum('amount'))
+            .order_by('-total')
+        )
+
+        payment_methods_totals = [
+            {
+                'name': item['payment_method__name'] or 'غير محدد',
+                'total': item['total'],
+            }
+            for item in payment_methods_totals
+        ]
+
         employees_report.append({
             'employee': emp,
             'invoices': emp_invoices,
@@ -3034,6 +3124,7 @@ def employee_performance_print(request):
             'total_gross_profit': total_gross_profit,
             'total_penalties': total_penalties,
             'total_payments': total_payments,
+            'payment_methods_totals': payment_methods_totals,
         })
 
     # ===== الإجماليات العامة =====
@@ -3105,6 +3196,22 @@ def employee_performance_print(request):
         total=Sum('amount')
     )['total'] or Decimal('0')
 
+    # ✅ التوزيع العام للمقبوضات حسب طرق الدفع
+    overall_payment_methods = (
+        customer_payments
+        .values('payment_method__name')
+        .annotate(total=Sum('amount'))
+        .order_by('-total')
+    )
+
+    overall_payment_methods = [
+        {
+            'name': item['payment_method__name'] or 'غير محدد',
+            'total': item['total'],
+        }
+        for item in overall_payment_methods
+    ]
+
     context = {
         'today': today,
         'date_from': date_from,
@@ -3130,8 +3237,10 @@ def employee_performance_print(request):
         'total_payments': total_payments,
         'customer_payments': customer_payments,
         'invoices': overall_invoices,
+        'overall_payment_methods': overall_payment_methods,
     }
     return render(request, 'employee_performance_print.html', context)
+
 @login_required
 def admin_daily_report_print(request):
     today = timezone.now().date()
