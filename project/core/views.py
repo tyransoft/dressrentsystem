@@ -2258,11 +2258,15 @@ def all_customer_payments(request):
         'payment_method_breakdown': payment_method_breakdown, 
     })
 
+
+
 @login_required
 def inventory_report(request):
     from django.db.models import Sum, Count, Q, F, DecimalField, Value
     from django.db.models.functions import Coalesce
-
+    today = timezone.localdate()
+    start_date = date(today.year, 1, 1)
+    end_date = today
     products = Product.objects.filter(is_active=True).order_by('name')
 
     total_products = products.count()
@@ -2302,12 +2306,25 @@ def inventory_report(request):
     total_rental_revenue = Decimal('0')
     total_profit = Decimal('0')
 
+    total_rental_discount = Invoice.objects.filter(
+      invoice_type=InvoiceType.RENT,
+      invoice__created_at__date__gte=start_date,
+      invoice__created_at__date__lte=end_date,
+   
+    ).exclude(
+      status=InvoiceStatus.CANCELLED
+    ).aggregate(
+      total=Sum('discount')
+    )['total'] or Decimal('0')
     for product in products:
         rental_qs = InvoiceItem.objects.filter(
             product=product,
             invoice__invoice_type=InvoiceType.RENT,
+            invoice__created_at__date__gte=start_date,
+            invoice__created_at__date__lte=end_date,
+        ).exclude(
+          invoice__status=InvoiceStatus.CANCELLED
         )
-
         rental_count = rental_qs.count()
         rental_revenue = rental_qs.aggregate(
             total=Sum('total_price')
@@ -2330,7 +2347,7 @@ def inventory_report(request):
     sold_count = Product.objects.filter(status=Dstatus.SOLD).count()
     inclean_count = Product.objects.filter(status=Dstatus.INCLEAN).count()
     inrepair_count = Product.objects.filter(status=Dstatus.INREPAIR).count()
-
+    total_rental_revenue -= total_rental_discount
     context = {
         'products': products,
         'total_products': total_products,
