@@ -2308,8 +2308,8 @@ def inventory_report(request):
 
     total_rental_discount = Invoice.objects.filter(
       invoice_type=InvoiceType.RENT,
-      invoice__created_at__date__gte=start_date,
-      invoice__created_at__date__lte=end_date,
+      created_at__date__gte=start_date,
+      created_at__date__lte=end_date,
    
     ).exclude(
       status=InvoiceStatus.CANCELLED
