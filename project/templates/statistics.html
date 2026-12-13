@@ -158,13 +158,21 @@
 <div class="stats-grid" style="grid-template-columns:1fr 1fr;margin-bottom:20px;">
   <div class="stat-card success">
     <div class="stat-number">{{ profits_plus_purchases|floatformat:0|intcomma }}</div>
-    <div class="stat-label">الأرباح + مصاريف المشتريات</div>
-    <div class="stat-sub">صافي الربح {{ total_net_profit|floatformat:2|intcomma }} + مشتريات {{ purchases_total|floatformat:2|intcomma }} د.ل</div>
+    <div class="stat-label">الأرباح + المشتريات + السحب الشخصي</div>
+    <div class="stat-sub">
+      صافي الربح {{ total_net_profit|floatformat:2|intcomma }}
+      + مشتريات {{ purchases_total|floatformat:2|intcomma }}
+      + سحب شخصي {{ personal_withdrawals_total|floatformat:2|intcomma }} د.ل
+    </div>
   </div>
   <div class="stat-card warning">
     <div class="stat-number">{{ expenses_minus_purchases|floatformat:0|intcomma }}</div>
-    <div class="stat-label">المصاريف − المشتريات</div>
-    <div class="stat-sub">إجمالي المصاريف {{ total_expenses|floatformat:2|intcomma }} − مشتريات {{ purchases_total|floatformat:2|intcomma }} د.ل</div>
+    <div class="stat-label">المصاريف − المشتريات − السحب الشخصي</div>
+    <div class="stat-sub">
+      إجمالي المصاريف {{ total_expenses|floatformat:2|intcomma }}
+      − مشتريات {{ purchases_total|floatformat:2|intcomma }}
+      − سحب شخصي {{ personal_withdrawals_total|floatformat:2|intcomma }} د.ل
+    </div>
   </div>
 </div>
 <div class="stats-grid" style="margin-bottom:20px;">

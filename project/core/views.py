@@ -2122,15 +2122,27 @@ def statistics(request):
         total_invoices=Count('invoice')
     ).order_by('-total_spent')[:10]
     purchases_total = (
-    expenses.filter(category__name='مشتريات').aggregate(
+        expenses.filter(category__name='مشتريات').aggregate(
         total=Sum('amount')
-    )['total']
+        )['total']
+        or Decimal('0')
+    )
+
+    personal_withdrawals_total = (
+      expenses.filter(category__name='سحب شخصي').aggregate(
+        total=Sum('amount')
+      )['total']
     or Decimal('0')
     )
 
-    profits_plus_purchases = total_net_profit + purchases_total
+    profits_plus_purchases = (
+      total_net_profit + purchases_total + personal_withdrawals_total
+    )
 
-    expenses_minus_purchases = total_expenses - purchases_total
+    expenses_minus_purchases = (
+      total_expenses - purchases_total - personal_withdrawals_total
+    )
+
     context = {
         'start_date': start_date,
         'end_date': end_date,
@@ -2202,6 +2214,7 @@ def statistics(request):
         'purchases_total': purchases_total,
         'profits_plus_purchases': profits_plus_purchases,
         'expenses_minus_purchases': expenses_minus_purchases,
+        'personal_withdrawals_total': personal_withdrawals_total,
     }
 
     return render(request, 'statistics.html', context)
