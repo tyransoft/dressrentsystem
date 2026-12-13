@@ -1779,6 +1779,8 @@ def cancel_invoice(request, invoice_id):
     }
     return render(request, 'invoices/cancel_invoice.html', context)  
 
+
+
 @login_required
 def statistics(request):
     today = timezone.now().date()
@@ -2119,7 +2121,16 @@ def statistics(request):
         total_spent=Sum('invoice__total_amount'),
         total_invoices=Count('invoice')
     ).order_by('-total_spent')[:10]
+    purchases_total = (
+    expenses.filter(category__name='مشتريات').aggregate(
+        total=Sum('amount')
+    )['total']
+    or Decimal('0')
+    )
 
+    profits_plus_purchases = total_net_profit + purchases_total
+
+    expenses_minus_purchases = total_expenses - purchases_total
     context = {
         'start_date': start_date,
         'end_date': end_date,
@@ -2188,9 +2199,13 @@ def statistics(request):
 
         'total_operating_expenses': total_operating_expenses,
         'top_customers': top_customers,
+        'purchases_total': purchases_total,
+        'profits_plus_purchases': profits_plus_purchases,
+        'expenses_minus_purchases': expenses_minus_purchases,
     }
 
     return render(request, 'statistics.html', context)
+
 
 
 
