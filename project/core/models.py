@@ -1304,8 +1304,12 @@ class MonthlySalaryPayment(models.Model):
 
         receipt_marker = f"إيصال رقم {self.receipt_number}"
         existing_expense = Expense.objects.filter(description__contains=receipt_marker).first()
-        category = ExpenseCategory.objects.first()
-
+        category, _ = ExpenseCategory.objects.get_or_create(
+             name='مرتبات',
+             defaults={
+         'description': 'مصروفات رواتب الموظفين',
+         'is_active': True,
+            })
         if is_new and not existing_expense and category:
             Expense.objects.create(
                 title=f'صرف راتب شهري - {self.employee.full_name}',
